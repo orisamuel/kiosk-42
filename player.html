@@ -379,7 +379,10 @@ const PREVIEW = /[?&]preview\b/.test(location.search);
 // State
 // ════════════════════════════════════════════════════════════
 const S = {
-  items: [],            // active items, sorted by order
+  items: [],            // active items with a place of their own, sorted by order
+  ads: [],              // active ads that only play inside the slots, in order
+  slotId: null,         // the slot that brought up the current item, if one did
+  lastAd: '',           // id of the ad the slots showed last
   settings: null,
   token: null,          // reloadToken adopted on first fetch; change → reload
   idx: -1,
@@ -389,6 +392,8 @@ const S = {
   playCount: 0,         // completed plays of the current video
   advanceTimer: null,
   safetyTimer: null,
+  safetyFor: null,      // item id whose safety net is already sized
+  endWatch: null,       // watches a YouTube video for an end it did not report
   loadTimer: null,
   revealAt: 0,          // earliest moment the stage may be shown
   revealTimer: null,
@@ -422,7 +427,7 @@ const S = {
   awaitingPair: false,  // not connected: showing a code, checking back often
   // New on every page load. The leading tag names this player build, so the
   // heartbeat (getStatus) shows which code the screen is actually running.
-  bootId: 'v3-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)
+  bootId: 'v4-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)
 };
 
 const CACHE_KEY = 'kioskCache';
@@ -601,34 +606,66 @@ function applyData(res, fromCache) {
 }
 
 function applyItems(res) {
-  const active = (res.items || []).filter(i => i.active);
+  const on = (res.items || []).filter(i => i.active);
+  const ads = on.filter(i => i.pool && i.type !== 'slot');
+  // A slot with no ad to show takes no turn.
+  const active = on.filter(i => i.type === 'slot' ? ads.length > 0 : !i.pool);
+  const adsChanged = JSON.stringify(ads) !== JSON.stringify(S.ads);
+  S.ads = ads;
 
   if (!active.length) {
     stopCurrent();
-    S.items = []; S.idx = -1; S.currentId = null; S.currentTitle = null;
+    S.items = []; S.idx = -1; S.currentId = null; S.currentTitle = null; S.slotId = null;
     showStage(false);
     return;
   }
 
   const changed = JSON.stringify(active) !== JSON.stringify(S.items);
-  if (!changed) {
+  if (!changed && !(adsChanged && S.slotId)) {
     if (S.currentId === null) { S.idx = -1; next(); }
+    if (adsChanged) dropPreload();
     return;
   }
 
-  const oldCurrentId = S.currentId;
   S.items = active;
   dropPreload();   // the queue changed, so a warmed item may no longer be next
-  const newIdx = oldCurrentId ? active.findIndex(i => i.id === oldCurrentId) : -1;
+  // An ad is found by its slot, anything else by itself.
+  const place = S.slotId || S.currentId;
+  const newIdx = place ? active.findIndex(i => i.id === place) : -1;
+  const now = newIdx === -1 ? null
+            : S.slotId ? ads.find(a => a.id === S.currentId) : active[newIdx];
 
-  if (newIdx !== -1) {
+  if (now) {
     // Current item survived the update — keep playing unless it was edited.
     S.idx = newIdx;
-    if (JSON.stringify(active[newIdx]) !== S.currentItemJson) renderItem(active[newIdx]);
+    if (JSON.stringify(now) !== S.currentItemJson) renderItem(now, S.slotId);
   } else {
-    S.idx = -1;
+    // Gone. A slot that lost its ad moves on from where it stands.
+    S.idx = newIdx;
     next();
   }
+}
+
+// ── Ad slots ──
+// A 'slot' item has a fixed place in the rotation and nothing of its own: every
+// time its turn comes it shows the next ad from the pool, and all slots share
+// that one queue. The last ad shown is remembered on the device, so the nightly
+// reload carries on from there instead of starting the list over.
+const AD_LAST = 'kioskLastAd';
+
+function peekAd() {
+  if (!S.ads.length) return null;
+  let last = S.lastAd;
+  if (!last) { try { last = localStorage.getItem(AD_LAST) || ''; } catch (_) {} }
+  return S.ads[(S.ads.findIndex(a => a.id === last) + 1) % S.ads.length];
+}
+
+function takeAd() {
+  const ad = peekAd();
+  if (!ad) return null;
+  S.lastAd = ad.id;
+  try { localStorage.setItem(AD_LAST, ad.id); } catch (_) {}
+  return ad;
 }
 
 // ── "Show now" from the panel ──
@@ -653,7 +690,13 @@ function handleShowNow(settings, allItems) {
   const inRotation = S.items.findIndex(i => i.id === id);
   if (inRotation !== -1) S.idx = inRotation;
   S.revealAt = 0;          // somebody is waiting for it — no breather first
-  renderItem(item);
+  if (item.type === 'slot') {
+    const ad = takeAd();
+    if (!ad) return;
+    renderItem(ad, item.id);
+  } else {
+    renderItem(item);
+  }
   S.quickPoll = true;      // report the new item right away, for the panel
 }
 
@@ -735,7 +778,9 @@ function advance(step, immediate) {
   // when nothing was playing yet (boot) or a single item owns the screen.
   const gap = (!immediate && prevId && S.items.length > 1) ? gapMs() : 0;
   S.revealAt = gap > 0 ? Date.now() + gap : 0;
-  renderItem(item);
+  const ad = item.type === 'slot' ? takeAd() : null;
+  if (ad) renderItem(ad, item.id);
+  else renderItem(item);
 }
 
 // The failure note for the heartbeat. Stale notes are dropped so a problem
@@ -750,10 +795,12 @@ function gapMs() {
   return Math.max(0, (typeof sec === 'number' ? sec : 10)) * 1000;
 }
 
-function renderItem(item) {
+// `slotId` is set when a slot brought this item up.
+function renderItem(item, slotId) {
   // New content means whatever someone was doing is over.
   if (S.touchMode) setTouchMode(false);
   stopCurrent();
+  S.slotId = slotId || null;
   S.currentId = item.id;
   S.currentTitle = item.title;
   S.currentItemJson = JSON.stringify(item);
@@ -793,7 +840,7 @@ function armLoadTimeout(item, ms) {
     if (S.currentId !== item.id) return;
     if (S.pending && S.pending.id === item.id && S.pending.ready) return;
     flagError('לא הצליח להתחיל לרוץ תוך ' + Math.round(ms / 1000) + ' שניות');
-    if (S.items.length > 1) next();
+    if (S.items.length > 1 || S.slotId) next();
     else { S.currentId = null; setTimeout(() => renderItem(item), SINGLE_RETRY_MS); }
   }, ms);
 }
@@ -908,7 +955,8 @@ function stopCurrent() {
   clearTimeout(S.revealTimer);   S.revealTimer = null;
   clearTimeout(S.playWatchdog);  S.playWatchdog = null;
   clearTimeout(S.advanceTimer);  S.advanceTimer = null;
-  clearTimeout(S.safetyTimer);   S.safetyTimer = null;
+  clearTimeout(S.safetyTimer);   S.safetyTimer = null;   S.safetyFor = null;
+  clearInterval(S.endWatch);     S.endWatch = null;
   clearTimeout(S.loadTimer);     S.loadTimer = null;
   clearTimeout(S.driveWatchdog); S.driveWatchdog = null;
   if (S.objectUrl) { URL.revokeObjectURL(S.objectUrl); S.objectUrl = null; }
@@ -952,7 +1000,7 @@ function armLoopExit(item, videoLength) {
 
 function armTimers(item) {
   clearTimeout(S.advanceTimer); S.advanceTimer = null;
-  clearTimeout(S.safetyTimer);  S.safetyTimer = null;
+  clearTimeout(S.safetyTimer);  S.safetyTimer = null;  S.safetyFor = null;
   if (PREVIEW) return;   // a preview stays put until the panel sends the next one
   const def = (S.settings && S.settings.defaultDuration) || 60;
   const loops = loopsOf(item);
@@ -976,12 +1024,37 @@ function armTimers(item) {
 }
 
 // Once the real length is known, size the safety net to it instead of 30 min.
+// Sized ONCE per showing: a video that stalls and resumes, or that starts over
+// by itself, reports "playing" again and again, and a net that is re-armed each
+// time never closes (16-17/12/2026: a 27-second ad held the screen for 15 min).
 function tuneSafety(item, videoLength, elapsed) {
   const loops = loopsOf(item);
+  if (S.currentId !== item.id || S.safetyFor === item.id) return;
   if (loops === 0 || item.duration > 0 || !(videoLength > 0)) return;
   const remaining = videoLength * (loops - S.playCount) - (elapsed || 0);
+  S.safetyFor = item.id;
   clearTimeout(S.safetyTimer);
   S.safetyTimer = setTimeout(next, (remaining + 30) * 1000);
+}
+
+// YouTube does not always say ENDED: it can start the video over by itself, or
+// rest on the last frame. Both are read off the clock, so a video that plays
+// once leaves when it is over and not when the safety net closes.
+function watchYtEnd(item, player, replay) {
+  if (S.endWatch || PREVIEW) return;
+  let last = 0, restingSince = 0;
+  S.endWatch = setInterval(() => {
+    let at, len;
+    try { at = player.getCurrentTime(); len = player.getDuration(); } catch (_) { return; }
+    if (S.currentId !== item.id || S.touchMode || !(len > 0) || typeof at !== 'number') return;
+    const startedOver = last > len * 0.6 && at < len * 0.3;
+    restingSince = at >= len - 0.4 ? (restingSince || Date.now()) : 0;
+    last = at;
+    if (startedOver || (restingSince && Date.now() - restingSince > 2000)) {
+      last = 0; restingSince = 0;
+      onVideoEnded(item, replay);
+    }
+  }, 400);
 }
 
 // A video finished one pass: replay it or move on.
@@ -1191,7 +1264,8 @@ function startVideo(v) {
 // and the waiting screen shows for less time.
 function preloadNext() {
   if (S.items.length < 2) return;
-  preloadItem(S.items[(S.idx + 1) % S.items.length]);
+  const item = S.items[(S.idx + 1) % S.items.length];
+  preloadItem(item.type === 'slot' ? peekAd() : item);
 }
 
 function preloadItem(item) {
@@ -1402,6 +1476,7 @@ async function renderYouTube(stage, item) {
   // Autoplay is left off when the item is being prepared behind the waiting
   // screen — playVideo() runs at reveal so the video starts from its opening.
   const delayed = S.revealAt > Date.now();
+  const replay = () => { try { S.yt.seekTo(0); S.yt.playVideo(); } catch (_) {} };
   S.yt = new YT.Player(holder.id, {
     videoId: vid,
     width: '100%', height: '100%',
@@ -1436,9 +1511,7 @@ async function renderYouTube(stage, item) {
         if (e.data === YT.PlayerState.ENDED) {
           // Only reached when the item plays exactly once — a looping player
           // never lands here.
-          if (!nativeLoop) {
-            onVideoEnded(item, () => { e.target.seekTo(0); e.target.playVideo(); });
-          }
+          if (!nativeLoop) onVideoEnded(item, replay);
           return;
         }
         if (e.data === YT.PlayerState.PLAYING) {
@@ -1448,6 +1521,7 @@ async function renderYouTube(stage, item) {
             tuneSafety(item, e.target.getDuration(), e.target.getCurrentTime());
             armLoopExit(item, e.target.getDuration());
           } catch (_) {}
+          if (!nativeLoop) watchYtEnd(item, e.target, replay);
         }
       },
       onError: e => failSkip(0, 'יוטיוב סירב לנגן את הסרטון (שגיאה ' +
@@ -1749,7 +1823,7 @@ function setTouchMode(on) {
     // Hand the screen back and restart this item's clock from now. When
     // renderItem is the caller the screen is already moving on, and S.currentId
     // still names the OUTGOING item — so there is nothing here to re-arm.
-    const item = S.items[S.idx];
+    const item = S.slotId ? S.ads.find(a => a.id === S.currentId) : S.items[S.idx];
     if (item && S.currentId === item.id) armTimers(item);
   }
 }

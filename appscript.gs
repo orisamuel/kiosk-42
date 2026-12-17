@@ -438,8 +438,11 @@ function findRow(sheet, colIndex, value) {
 // ============================================================
 // TABLE: PLAYLIST
 // Schema: id(0), title(1), type(2), url(3), duration(4), active(5), order(6), created(7),
-//         loop(8), fit(9), loops(10), text(11), heading(12)
-//   type:     youtube | video | drive | local | website | image | slide | notice | error
+//         loop(8), fit(9), loops(10), text(11), heading(12), pool(13)
+//   type:     youtube | video | drive | local | website | image | slide | notice | error | slot
+//             slot = a fixed place in the playlist that shows, each time its turn
+//             comes, the next ad from the pool below. It has no address or text.
+//   pool:     'כן' = an ad that only plays inside the slots, in list order.
 //   url:      the address — empty for slide/notice, which carry text instead
 //   text:     body text for slide/notice/error
 //   heading:  OPTIONAL on-screen title for those types. Blank = show the text
@@ -456,9 +459,9 @@ function findRow(sheet, colIndex, value) {
 // ============================================================
 
 const PLAYLIST_HEADERS = ['id', 'title', 'type', 'url', 'duration', 'active', 'order',
-                          'created', 'loop', 'fit', 'loops', 'text', 'heading'];
+                          'created', 'loop', 'fit', 'loops', 'text', 'heading', 'pool'];
 
-const ITEM_TYPES = ['youtube', 'video', 'drive', 'local', 'website', 'image', 'slide', 'notice', 'error'];
+const ITEM_TYPES = ['youtube', 'video', 'drive', 'local', 'website', 'image', 'slide', 'notice', 'error', 'slot'];
 const MAX_URL = 2000, MAX_TITLE = 200, MAX_TEXT = 2000, MAX_HEADING = 300;
 
 // The player only lifts the video / file id out of these, but an address on
@@ -485,7 +488,7 @@ function httpsHost_(url) {
 // every edit that touches the type or the address.
 function itemProblem_(type, url) {
   if (ITEM_TYPES.indexOf(type) === -1) return 'סוג פריט לא מוכר';
-  if (isTextType(type)) return '';
+  if (isTextType(type) || type === 'slot') return '';
   url = String(url || '').trim();
   if (!url) return 'חסרה כתובת';
   if (url.length > MAX_URL) return 'הכתובת ארוכה מדי';
@@ -545,6 +548,9 @@ function getPlaylist(currentTitle, localFiles, bootId, failNote) {
     if (data.length && String(data[0][12] || '') !== 'heading') {
       sheet.getRange(1, 13).setValue('heading');
     }
+    if (data.length && String(data[0][13] || '') !== 'pool') {
+      sheet.getRange(1, 14).setValue('pool');
+    }
     const items = data.length <= 1 ? [] : data.slice(1)
       .map(r => ({
         id:       String(r[0] || ''),
@@ -559,10 +565,11 @@ function getPlaylist(currentTitle, localFiles, bootId, failNote) {
         loop:     normalizeLoops(r[10], r[8]) === 0,  // legacy: infinite?
         fit:      String(r[9] || ''),
         text:     String(r[11] || ''),
-        heading:  String(r[12] || '')
+        heading:  String(r[12] || ''),
+        pool:     String(r[2]) !== 'slot' && (r[13] === 'כן' || r[13] === true || r[13] === 'yes')
       }))
-      // Slides and notices have no url — they carry their own text.
-      .filter(it => it.id && (it.url || it.text || it.heading))
+      // Slides and notices have no url — they carry their own text. A slot has neither.
+      .filter(it => it.id && (it.url || it.text || it.heading || it.type === 'slot'))
       .sort((a, b) => a.order - b.order);
 
     if (currentTitle) {
@@ -596,8 +603,8 @@ function parseLoopsParam(v) {
 function addItem(d) {
   try {
     if (!d.title) return { success: false, message: 'חסר שם' };
-    if (!d.url && !d.text && !d.heading) return { success: false, message: 'חסר כתובת או טקסט' };
     const type = d.type || 'website';
+    if (type !== 'slot' && !d.url && !d.text && !d.heading) return { success: false, message: 'חסר כתובת או טקסט' };
     const problem = itemProblem_(type, d.url);
     if (problem) return { success: false, message: problem };
     const sheet = ensureSheet('playlist', PLAYLIST_HEADERS);
@@ -620,7 +627,8 @@ function addItem(d) {
       d.fit === 'contain' || d.fit === 'cover' ? d.fit : '',
       parseLoopsParam(d.loops),
       cell_(d.text, MAX_TEXT),
-      cell_(d.heading, MAX_HEADING)
+      cell_(d.heading, MAX_HEADING),
+      type !== 'slot' && (d.pool === 'true' || d.pool === true) ? 'כן' : ''
     ]);
     return { success: true, message: 'נוסף לפלייליסט', id: id };
   } catch (e) {
@@ -648,6 +656,7 @@ function updateItem(d) {
     if (d.fit !== undefined)      sheet.getRange(row, 10).setValue(d.fit === 'contain' || d.fit === 'cover' ? d.fit : '');
     if (d.text !== undefined)     sheet.getRange(row, 12).setValue(cell_(d.text, MAX_TEXT));
     if (d.heading !== undefined)  sheet.getRange(row, 13).setValue(cell_(d.heading, MAX_HEADING));
+    if (d.pool !== undefined)     sheet.getRange(row, 14).setValue(d.pool === 'true' || d.pool === true ? 'כן' : '');
     if (d.loops !== undefined) {
       const n = parseLoopsParam(d.loops);
       sheet.getRange(row, 11).setValue(n);
@@ -960,13 +969,13 @@ function route_(action, p, caller) {
     case 'addItem':
       return addItem({
         title: p.title, type: p.type, url: p.url, duration: p.duration,
-        loops: p.loops, fit: p.fit, text: p.text, heading: p.heading
+        loops: p.loops, fit: p.fit, text: p.text, heading: p.heading, pool: p.pool
       });
     case 'updateItem':
       return updateItem({
         id: p.id, title: p.title, type: p.type, url: p.url,
         duration: p.duration, active: p.active, loops: p.loops, fit: p.fit,
-        text: p.text, heading: p.heading
+        text: p.text, heading: p.heading, pool: p.pool
       });
     case 'deleteItem':
       return deleteItem(p.id);

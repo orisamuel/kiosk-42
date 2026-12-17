@@ -37,6 +37,10 @@
     margin-bottom: 10px;
   }
   .pl-item.inactive { opacity: 0.5; }
+  .pl-item.slot { border-style: dashed; border-color: var(--accent); }
+  .pl-group { margin: 22px 0 10px; }
+  .pl-group b { display: block; font-size: 1rem; }
+  .pl-group span { color: var(--text-muted); font-size: 0.85rem; }
   .pl-item.pending { border-style: dashed; }
   .pl-top { display: flex; align-items: center; gap: 10px; }
   .pl-emoji { font-size: 1.3rem; }
@@ -431,6 +435,13 @@
         <input class="form-input" id="fTitle" type="text" placeholder="למשל: סרטון תדמית">
         <div class="hint" id="titleHint"></div>
       </div>
+      <div class="form-group" id="poolGroup">
+        <div class="check-row">
+          <input type="checkbox" id="fPool">
+          <label for="fPool">פרסומת מתחלפת</label>
+        </div>
+        <div class="hint">מוצגת רק בסלוטי הפרסומות, כשמגיע תורה. אין לה מקום משלה בפלייליסט.</div>
+      </div>
       <div class="form-group" id="loopGroup" style="display:none;">
         <label class="form-label">🔁 כמה פעמים לרוץ</label>
         <select class="form-select" id="fLoops" onchange="updateLoopHint()">
@@ -490,7 +501,8 @@ const TYPE_META = {
   image:   { emoji: '🖼️', label: 'תמונה',         desc: 'קישור לקובץ תמונה' },
   video:   { emoji: '🎬', label: 'קובץ וידאו',    desc: 'קישור ישיר לקובץ mp4' },
   local:   { emoji: '💾', label: 'קובץ מהמסך',    desc: 'קובץ ששמור על הקיוסק עצמו' },
-  drive:   { emoji: '📁', label: 'גוגל דרייב',    desc: 'לרוב נחסם — עדיף יוטיוב' }
+  drive:   { emoji: '📁', label: 'גוגל דרייב',    desc: 'לרוב נחסם — עדיף יוטיוב' },
+  slot:    { emoji: '🎟️', label: 'סלוט פרסומות', desc: 'מקום קבוע, בכל סבב הפרסומת הבאה בתור' }
 };
 
 // File names the kiosk reported in its last heartbeat.
@@ -961,12 +973,24 @@ function renderList() {
     return;
   }
 
+  groupItems();
+  const ads = items.filter(i => i.pool);
+  const turns = ads.filter(i => i.active).map(i => adName(i)).join(' ← ');
+  const slots = items.filter(i => i.type === 'slot' && i.active).length;
+
   el.innerHTML = items.map((it, i) => {
     const meta = TYPE_META[it.type] || TYPE_META.website;
+    const isSlot = it.type === 'slot';
     const dur = durationLabel(it);
     const dis = it.pending ? 'disabled' : '';
-    return `
-    <div class="pl-item ${it.active ? '' : 'inactive'}${it.pending ? ' pending' : ''}" data-id="${it.id}">
+    const first = i === 0 || !!items[i - 1].pool !== !!it.pool;
+    const last = i === items.length - 1 || !!items[i + 1].pool !== !!it.pool;
+    const head = it.pool && first ? `
+    <div class="pl-group"><b>🎟️ פרסומות מתחלפות</b><span>${slots
+      ? 'בכל פעם שמגיע תור של סלוט, מוצגת הבאה ברשימה. אפשר לגרור כדי לשנות את הסדר.'
+      : '⚠ אין סלוט פעיל בפלייליסט, ולכן הן לא מוצגות. מוסיפים דרך ➕ ואז "סלוט פרסומות".'}</span></div>` : '';
+    return head + `
+    <div class="pl-item ${it.active ? '' : 'inactive'}${it.pending ? ' pending' : ''}${isSlot ? ' slot' : ''}" data-id="${it.id}">
       <div class="pl-top">
         <span class="drag-handle" title="גרירה לשינוי סדר">⠿</span>
         <span class="pl-emoji">${meta.emoji}</span>
@@ -976,16 +1000,17 @@ function renderList() {
         ${it.type === 'local' && !fileOnScreen(it.url)
           ? '<span class="badge badge-off">⚠ הקובץ לא על המסך</span>' : ''}
       </div>
-      <div class="pl-url"${isTextItem(it.type) ? ' style="direction:rtl; text-align:right;"' : ''}>${esc(
-        isTextItem(it.type)
+      <div class="pl-url"${isTextItem(it.type) || isSlot ? ' style="direction:rtl; text-align:right;"' : ''}>${esc(
+        isSlot ? (turns || 'אין עדיין פרסומות מתחלפות')
+          : isTextItem(it.type)
           ? ((it.heading ? it.heading + ' — ' : '') + (it.text || '')).replace(/\s+/g, ' ').slice(0, 90)
           : it.url
       )}</div>
       <div class="pl-bottom">
-        <span class="pl-meta">${meta.label} · ${dur}${it.fit ? ' · ' + (it.fit === 'cover' ? 'מלא מסך' : 'שלם') : ''}</span>
-        <button class="icon-btn" title="למעלה" onclick="move('${it.id}','up')" ${i === 0 ? 'disabled' : ''}>▲</button>
-        <button class="icon-btn" title="למטה" onclick="move('${it.id}','down')" ${i === items.length - 1 ? 'disabled' : ''}>▼</button>
-        <button class="icon-btn" title="הצגה עכשיו על המסך" onclick="showNow('${it.id}')" ${dis}>📺</button>
+        <span class="pl-meta">${isSlot ? 'מקום קבוע, התוכן מתחלף' : meta.label + ' · ' + dur}${it.fit ? ' · ' + (it.fit === 'cover' ? 'מלא מסך' : 'שלם') : ''}</span>
+        <button class="icon-btn" title="למעלה" onclick="move('${it.id}','up')" ${first ? 'disabled' : ''}>▲</button>
+        <button class="icon-btn" title="למטה" onclick="move('${it.id}','down')" ${last ? 'disabled' : ''}>▼</button>
+        ${isSlot ? '' : `<button class="icon-btn" title="הצגה עכשיו על המסך" onclick="showNow('${it.id}')" ${dis}>📺</button>`}
         <button class="icon-btn" title="${it.active ? 'השבתה' : 'הפעלה'}" onclick="toggleActive('${it.id}')" ${dis}>${it.active ? '⏸' : '▶'}</button>
         <button class="icon-btn" title="עריכה" onclick="openEditModal('${it.id}')" ${dis}>✏️</button>
         <button class="icon-btn" title="מחיקה" onclick="removeItem('${it.id}')" ${dis}>🗑️</button>
@@ -993,6 +1018,14 @@ function renderList() {
     </div>`;
   }).join('');
 }
+
+// The ads that take turns sit in a list of their own under the playlist, in the
+// order of their turns. Dragging across the line between them changes nothing.
+function groupItems() {
+  items = items.filter(i => !i.pool).concat(items.filter(i => i.pool));
+}
+
+function adName(it) { return String(it.title).replace(/^פרסומת:\s*/, ''); }
 
 // Types the screen draws from text — no address involved.
 function isTextItem(type) {
@@ -1030,7 +1063,7 @@ function esc(s) {
 function move(id, dir) {
   const idx = items.findIndex(x => x.id === id);
   const j = dir === 'up' ? idx - 1 : idx + 1;
-  if (idx === -1 || j < 0 || j >= items.length) return;
+  if (idx === -1 || j < 0 || j >= items.length || !!items[j].pool !== !!items[idx].pool) return;
   const [it] = items.splice(idx, 1);
   items.splice(j, 0, it);
   renderList();
@@ -1198,6 +1231,7 @@ function openAddModal() {
   document.getElementById('fFit').value = '';
   document.getElementById('fText').value = '';
   document.getElementById('fHeading').value = '';
+  document.getElementById('fPool').checked = false;
   showTypeStep();
   document.getElementById('itemModal').classList.add('open');
 }
@@ -1220,6 +1254,7 @@ function openEditModal(id) {
   updateLoopHint();
   document.getElementById('fText').value = it.text || '';
   document.getElementById('fHeading').value = it.heading || '';
+  document.getElementById('fPool').checked = !!it.pool;
   setType(it.type);
   showFormStep();
   document.getElementById('itemModal').classList.add('open');
@@ -1240,9 +1275,11 @@ function showFormStep() {
 function pickType(t) {
   setType(t);
   showFormStep();
+  const title = document.getElementById('fTitle');
+  if (t === 'slot' && !title.value.trim()) title.value = 'סלוט פרסומות';
   // Put the cursor where the user will type first.
   const focusEl = t === 'local' ? document.getElementById('fLocal')
-                : isTextItem(t) ? document.getElementById('fTitle')
+                : isTextItem(t) || t === 'slot' ? document.getElementById('fTitle')
                 : document.getElementById('fUrl');
   setTimeout(() => focusEl.focus(), 50);
 }
@@ -1294,14 +1331,17 @@ function updateTypeFields() {
   const typeHint = document.getElementById('typeHint');
   const isVideo = isVideoItem(type);
   const isText = isTextItem(type);
+  const isSlot = type === 'slot';
+  document.getElementById('poolGroup').style.display = isSlot ? 'none' : '';
+  document.getElementById('durationGroup').style.display = isSlot ? 'none' : '';
   document.getElementById('loopGroup').style.display = isVideo ? '' : 'none';
   // Websites reflow to the screen, so the fit option is meaningless for them.
   document.getElementById('fitGroup').style.display =
-    (type === 'website' || isText) ? 'none' : '';
+    (type === 'website' || isText || isSlot) ? 'none' : '';
   // A file on the screen is chosen from a list, not typed as an address.
   document.getElementById('localGroup').style.display = type === 'local' ? '' : 'none';
   document.getElementById('textGroup').style.display  = isText ? '' : 'none';
-  document.getElementById('urlGroup').style.display   = (type === 'local' || isText) ? 'none' : '';
+  document.getElementById('urlGroup').style.display   = (type === 'local' || isText || isSlot) ? 'none' : '';
   // The on-screen title only exists for the boards the screen draws itself.
   document.getElementById('headingGroup').style.display = isText ? '' : 'none';
   document.getElementById('titleHint').textContent = isText
@@ -1331,6 +1371,8 @@ function updateTypeFields() {
     typeHint.textContent = 'שימו לב: חלק מהאתרים חוסמים הצגה בתוך מסך אחר — תרוץ בדיקה אוטומטית בשמירה.';
   } else if (type === 'drive') {
     typeHint.textContent = '⚠ גוגל חוסמת הזרמת וידאו מדרייב לאתר אחר, ולכן סרטון כזה עלול להיתקע על כפתור פליי במסך. הדרך המומלצת: להעלות את הסרטון ליוטיוב כ-Unlisted ולהדביק את הקישור שלו כאן.';
+  } else if (isSlot) {
+    typeHint.textContent = 'מקום קבוע בפלייליסט. בכל סבב הוא מציג את הפרסומת הבאה מתוך "פרסומות מתחלפות". אפשר להוסיף כמה סלוטים, וכולם לוקחים מאותו תור.';
   } else {
     typeHint.textContent = '';
   }
@@ -1571,8 +1613,12 @@ function saveItem() {
   const fit = (type === 'website' || isText) ? '' : document.getElementById('fFit').value;
   const text = isText ? document.getElementById('fText').value.trim() : '';
   const heading = isText ? document.getElementById('fHeading').value.trim() : '';
+  const isSlot = type === 'slot';
+  const pool = !isSlot && document.getElementById('fPool').checked;
 
-  if (isText) {
+  if (isSlot) {
+    if (!title) return showToast('נא למלא שם לרשימה', 'warning');
+  } else if (isText) {
     if (!title) return showToast('נא למלא שם לרשימה', 'warning');
     if (!text && !heading) return showToast('נא למלא טקסט (או לפחות כותרת)', 'warning');
   } else if (!url || !title) {
@@ -1582,7 +1628,7 @@ function saveItem() {
   if (type === 'drive' && !driveId(url)) return showToast('לא זוהה קובץ בכתובת הדרייב — העתיקו את קישור השיתוף המלא', 'warning');
 
   const loopsNum = parseInt(loops) >= 0 ? parseInt(loops) : 1;
-  const payload = { title, type, url, duration, loops, fit, text, heading };
+  const payload = { title, type, url: isSlot ? '' : url, duration: isSlot ? 0 : duration, loops, fit: isSlot ? '' : fit, text, heading, pool: String(pool) };
 
   if (editingId) {
     const it = items.find(x => x.id === editingId);
@@ -1590,7 +1636,7 @@ function saveItem() {
     if (!it) return;
     const backup = { ...it };
     Object.assign(it, {
-      title, type, url, duration, fit, text, heading,
+      title, type, url, duration, fit, text, heading, pool,
       loops: loopsNum, loop: loopsNum === 0, pending: true
     });
     closeModal();
@@ -1605,7 +1651,7 @@ function saveItem() {
   } else {
     const it = {
       id: 'tmp-' + Date.now(),
-      title, type, url, duration, fit, text, heading,
+      title, type, url, duration, fit, text, heading, pool,
       loops: loopsNum, loop: loopsNum === 0,
       active: true, pending: true
     };
