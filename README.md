@@ -146,8 +146,8 @@
 
 ## מבנה הדאטה (למי שעורך ישירות בגיליון)
 
-**גיליון `playlist`:** `id, title, type, url, duration, active, order, created, loop, fit, loops, text, heading`
-- `type`: ‏`youtube` / `video` / `drive` / `local` / `website` / `image` / `slide` / `notice` / `error`
+**גיליון `playlist`:** `id, title, type, url, duration, active, order, created, loop, fit, loops, text, heading, pool`
+- `type`: ‏`youtube` / `video` / `drive` / `local` / `website` / `image` / `slide` / `notice` / `error` / `slot`
   (‏`local` = קובץ ששמור על המסך עצמו; העמודה `url` מכילה את שם הקובץ)
 - `duration`: שניות. ‏0 = לפי אורך הסרטון (וידאו) או ברירת המחדל (אתר/תמונה)
 - `active`: ‏`כן` / `לא`
@@ -156,6 +156,7 @@
 - `loop`: ‏`כן`/`לא` — משקף רק אם `loops` הוא 0 (נשאר לקריאות בגיליון ולתאימות לאחור)
 - `fit`: ריק (לפי ההגדרה הכללית) / `contain` / `cover`
 - `text`: גוף הטקסט לשקופית/הודעה/ERROR (לסוגים האלה העמודה `url` נשארת ריקה)
+- `pool`: ‏`כן` = פרסומת שמוצגת רק בסלוטים (`slot`), לפי סדר הרשימה. `slot` הוא מקום קבוע בפלייליסט, בלי כתובת, שמציג בכל פעם את הבאה בתור.
 - `heading`: כותרת אופציונלית שתוצג על המסך מעל הטקסט. ריק = רק הטקסט. `title` לא מוצג על המסך.
 
 **גיליון `settings`:** `key, value` — נוצר אוטומטית עם ערכי ברירת מחדל.

@@ -1040,15 +1040,17 @@ function tuneSafety(item, videoLength, elapsed) {
 // YouTube does not always say ENDED: it can start the video over by itself, or
 // rest on the last frame. Both are read off the clock, so a video that plays
 // once leaves when it is over and not when the safety net closes.
+// An item with a time of its own (a live stream, say) is left to that.
 function watchYtEnd(item, player, replay) {
-  if (S.endWatch || PREVIEW) return;
+  if (S.endWatch || PREVIEW || item.duration > 0) return;
   let last = 0, restingSince = 0;
   S.endWatch = setInterval(() => {
     let at, len;
     try { at = player.getCurrentTime(); len = player.getDuration(); } catch (_) { return; }
     if (S.currentId !== item.id || S.touchMode || !(len > 0) || typeof at !== 'number') return;
     const startedOver = last > len * 0.6 && at < len * 0.3;
-    restingSince = at >= len - 0.4 ? (restingSince || Date.now()) : 0;
+    // At the end AND standing still: the edge of a live stream keeps moving.
+    restingSince = at >= len - 0.4 && at === last ? (restingSince || Date.now()) : 0;
     last = at;
     if (startedOver || (restingSince && Date.now() - restingSince > 2000)) {
       last = 0; restingSince = 0;
