@@ -9,7 +9,7 @@
 - נגן (ה-Start URL ב-Fully): https://orisamuel.github.io/kiosk-42/player.html
 - ריפו (ציבורי, בגלל Pages): https://github.com/orisamuel/kiosk-42
 - גיליון: https://docs.google.com/spreadsheets/d/1sBuKpJyIpA_yZzQB0zIo9zQaM1Yb-ZZpE638tQRk3d4/edit
-- Apps Script: פרויקט "הקיוסק של 42 - Backend", Web App (Execute as Me, Anyone). ה-deployment של הייצור: `AKfycbyvbwOZEVuVCjwOGMkzfcm9mpEnYMSYGL2AQoV7xTHlEVrhi_wMy_F_n4mBjhlxZIrp` (הכתובת שב-`config.js`). מ-13/10/2026 רץ עליו גרסה 13 (מפתח לכל מכשיר).
+- Apps Script: פרויקט "הקיוסק של 42 - Backend", Web App (Execute as Me, Anyone). ה-deployment של הייצור: `AKfycbyvbwOZEVuVCjwOGMkzfcm9mpEnYMSYGL2AQoV7xTHlEVrhi_wMy_F_n4mBjhlxZIrp` (הכתובת שב-`config.js`). מ-17/12/2026 רץ עליו גרסה 14 (סלוטים לפרסומות). אפשר לחזור ל-13 (`-V 13`): היא מתעלמת מהעמודה `pool`, אבל אז הסלוטים נעלמים והפרסומות נכנסות לפלייליסט הרגיל.
 
 ## קבצים
 - `player.html`: הנגן. `player.html?preview=1` הוא מצב תצוגה מקדימה שדף הניהול טוען ב-iframe (בלי polling, בלי heartbeat).
@@ -69,6 +69,7 @@
 - בדף הניהול: הוספה ← "סלוט פרסומות", ובכל פריט אחר הסימון "פרסומת מתחלפת". הפרסומות מוצגות בקבוצה משלהן מתחת לפלייליסט, וגרירה משנה את סדר התורות.
 - **סוף סרטון ביוטיוב** (`watchYtEnd`, `tuneSafety`): על המסך במשרד סרטון של 27 שניות החזיק רבע שעה. הנגן איפס את רשת הביטחון בכל דיווח PLAYING, אז סרטון שמתחיל מחדש לבד או נתקע וממשיך לא השתחרר. עכשיו הרשת נקבעת פעם אחת לכל הצגה (האורך ועוד 30 שניות), והנגן מזהה לבד סרטון שחזר להתחלה או נח על הפריים האחרון בלי ENDED.
 - נבדק מול השרת המקומי עם נגן יוטיוב מדומה בארבעה מצבים: סיום רגיל, לופ בלי ENDED, עצירה על הפריים האחרון, ותקיעה שחוזרת על עצמה.
+- **אומת על המסך במשרד (17/12/2026, 10:28 עד 10:37, לפי הדיווחים שלו):** כל שש הפרסומות הופיעו לפי התור, וכל סרטון עזב באורך שלו (רינת, 82 שניות, החזיקה לפני התיקון יותר מ-3 דקות). סבב שלם הוא כ-3.5 דקות. לבדיקה כזאת מורידים זמנית את `refreshSeconds` ל-15, ומחזירים ל-60.
 
 ## לקחים טכניים
 - `requestAnimationFrame` לא רץ כשהדף ברקע. התאמת גודל טקסט נעשית סינכרונית, ועוד פעם ב-`document.fonts.ready`. בגרירה המיקום מתעדכן ב-pointermove, ו-rAF רק לגלילה בקצוות.
